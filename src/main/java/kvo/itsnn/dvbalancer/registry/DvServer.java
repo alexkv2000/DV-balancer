@@ -66,15 +66,29 @@ public final class DvServer {
         loadX1000.set(v);
     }
 
+    /**
+     * Успех (проба): сбрасывает счётчик сбоев; возврат в ротацию логируется здесь же.
+     */
     public void markSuccess() {
         consecutiveFailures.set(0);
-        healthy = true;
+        if (!healthy) {
+            healthy = true;
+            log.info("DV '{}': вернулся в ротацию", name);
+        }
     }
 
-    /** @return true, если сервер только только стал «недоступен». */
-    public boolean markFailure() {
-        if (consecutiveFailures.incrementAndGet() >= conf.getHealthFailThreshold() && healthy) {
+    /**
+     * +1 к последовательным сбоям. При достижении healthFailThreshold сервер выводится
+     * из ротации; лог WARN с причиной пишется ЗДЕСЬ — вызывающий не сможет «забыть».
+     *
+     * @param reason причина сбоя: HTTP-код, транспортная ошибка, перекрёстная 404-проверка
+     * @return true, если сервер только что стал «недоступен»
+     */
+    public boolean markFailure(String reason) {
+        int failures = consecutiveFailures.incrementAndGet();
+        if (failures >= conf.getHealthFailThreshold() && healthy) {
             healthy = false;
+            log.warn("DV '{}': выведен из ротации — {} (сбоев подряд: {})", name, reason, failures);
             return true;
         }
         return false;

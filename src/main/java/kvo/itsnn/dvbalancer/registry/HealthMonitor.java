@@ -68,28 +68,19 @@ public class HealthMonitor {
 
             int code = resp.statusCode();
             if (code >= 200 && code < 300) {
-                boolean wasDown = !s.isHealthy();
                 s.updateLatency((System.nanoTime() - t0) / 1_000);   // мкс
-                s.markSuccess();
-                if (wasDown) {
-                    log.info("DV '{}': проба успешна — возвращаем в ротацию", s.getName());
-                }
+                s.markSuccess();                 // возврат в ротацию логируется внутри
             } else {
-                log.warn("DV '{}': проба -> HTTP {} (ожидался 2xx) — считаем сбоем",
-                        s.getName(), code);
-                if (s.markFailure()) {
-                    log.warn("DV '{}': выведен из ротации", s.getName());
-                }
+                log.warn("DV '{}': проба -> HTTP {} (ожидался 2xx) — считаем сбоем", s.getName(), code);
+                s.markFailure("проба: HTTP " + code);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             // прерывание — не вина DV: здоровье не трогаем; флаг увидит probeAll и остановит цикл
         } catch (Exception e) {
-            if (s.markFailure()) {
-                log.warn("DV '{}': выведен из ротации: {}", s.getName(), e.getMessage());
-            } else {
-                log.debug("DV '{}': проба не удалась: {}", s.getName(), e.getMessage());
-            }
+            String reason = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            log.debug("DV '{}': проба не удалась: {}", s.getName(), reason);
+            s.markFailure("проба: " + reason);
         }
     }
 

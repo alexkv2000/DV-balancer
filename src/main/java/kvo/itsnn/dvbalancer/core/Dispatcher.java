@@ -85,6 +85,8 @@ public class Dispatcher {
     private <T> CycleResult<T> attemptOnServer(DvOperation<T> op, DvServer server, DispatchState st) {
         try {
             T result = op.invoke(server);
+            closeQuietly(st.lastBad);               // неудачный ответ другого сервера больше не нужен
+            st.lastBad = null;
             crossCheck404(server, st);              // успех: накажем 404-авших на этом же запросе
             return CycleResult.answer(result);
         } catch (DvStatusException e) {             // сервер ОТВЕТИЛ не-2xx
@@ -92,7 +94,7 @@ public class Dispatcher {
             st.lastBad = e.getResponse();
             st.lastError = e;
             if (e.getStatus() >= 500) {             // 4xx может быть виной клиента
-                markRotatedOut(server, "HTTP " + e.getStatus());
+                server.markFailure("HTTP " + e.getStatus());
             } else if (e.getStatus() == 404) {
                 st.notServedBy.add(server);         // проверим на успехе другого
             }
@@ -100,13 +102,13 @@ public class Dispatcher {
             return CycleResult.noAnswer();
         } catch (DvTransportException e) {          // повтор на другом сервере
             st.lastError = e;
-            markRotatedOut(server, e.getMessage());
+            server.markFailure(e.getMessage());
             recordRetry(server, e.getMessage());
             return CycleResult.noAnswer();
-        } catch (NonRetryableException e) {        // повтор невозможен (тело запроса улетело)
+        } catch (NonRetryableException e) {         // повтор невозможен (тело запроса улетело)
             closeQuietly(st.lastBad);
             throw e;
-        } catch (Exception e) {                    // бизнес-ошибка — не ретраим
+        } catch (Exception e) {                     // бизнес-ошибка — не ретраим
             closeQuietly(st.lastBad);
             throw new DispatchException("Ошибка на сервере " + server.getName(), e);
         }
@@ -144,16 +146,9 @@ public class Dispatcher {
     /** Успех: перекрёстная проверка — тем, кто до этого ответил 404 на этот же запрос, +1 к сбоям health. */
     private void crossCheck404(DvServer server, DispatchState st) {
         for (DvServer suspect : st.notServedBy) {
-            if (suspect != server && suspect.markFailure(
-                    "HTTP 404 при 2xx от '" + server.getName() + "' по тому же запросу")) {
-                log.warn("DV '{}': выведен из ротации (404, которого нет у других)", suspect.getName());
+            if (suspect != server) {                // сам только что ответил 2xx — не наказываем
+                suspect.markFailure("HTTP 404 при 2xx от '" + server.getName() + "' по тому же запросу");
             }
-        }
-    }
-
-    private void markRotatedOut(DvServer server, String reason) {
-        if (server.markFailure(reason)) {
-            log.warn("DV '{}': выведен из ротации", server.getName());
         }
     }
 
