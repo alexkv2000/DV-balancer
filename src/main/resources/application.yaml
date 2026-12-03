@@ -1,0 +1,85 @@
+spring:
+  application:
+    name: dv-balancer
+  threads:
+    virtual:
+      enabled: true               # Java 21: виртуальные потоки
+  datasource:
+    url: jdbc:sqlserver://${DB_SERVER}:1433;databaseName=GAZ;encrypt=true;trustServerCertificate=true
+    driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+    # ===== Прод: Oracle =====
+    # url: jdbc:oracle:thin:@//dbhost:1521/ORCLPDB1
+    # driver-class-name: oracle.jdbc.OracleDriver
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 2
+      connection-timeout: 5000
+
+server:
+  port: 1080
+  tomcat:
+    max-connections: 8192
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, prometheus
+
+app:
+  source:
+    enabled: false
+    dialect: mssql                # mssql | oracle; oracle => ID_SED RAW(16) <-> hex
+    table: temp_DV_EDO_test
+    batch-size: 100               # строк за выборку
+    poll-interval: PT2M           # период опроса
+    poll-initial-delay: 10s
+    worker-parallelism: 20        # параллельная обработка (порядок не важен)
+  db:
+    deadlock-retry-attempts: 5     # повторов транзакции при deadlock (MSSQL 1205 / Oracle ORA-00060)
+  dv:
+    servers:
+      - { name: doc-app, base-url: "http://doc-app:4842" }
+      - { name: doc-app2, base-url: "http://doc-app2:4842" }
+      - { name: doc-app3, base-url: "http://doc-app3:4842" }
+      - { name: doc-app4, base-url: "http://doc-app4:4842" }
+      - { name: doc-app5, base-url: "http://doc-app5:4842" }
+      - { name: doc-app6, base-url: "http://doc-app6:4842" }
+      - { name: doc-app7, base-url: "http://doc-app7:4842" }
+      - { name: doc-app8, base-url: "http://doc-app8:4842" }
+    connect-timeout: 3s
+    response-timeout: 60s         # до заголовков ответа (большая загрузка может идти дольше)
+    probe-path: /CDvService/86d8e4719c0cf1119f353a68ddb4ef9b/IsAlive
+    probe-interval: 5s
+    probe-timeout: 2s
+    health-fail-threshold: 3      # неудачных проб подряд -> сервер "недоступен"
+    max-concurrent-per-server: 50 # больше этого = "загружен"
+    load:
+      enabled: false              # ПЕРЕКЛЮЧАТЕЛЬ НАГРУЗКИ: false = probe-латентность + in-flight (сейчас); true  = дополнительно опрашивает endpoint нагрузки DV
+      path: /api/load
+      field: load                 # Числовое поле в JSON-ответе, напр. {"load": 42}
+      max-value: 100              # нормировка: value / max-value -> 0..1
+      weight: 10000               # вклад (0..1)*weight в score сервера
+
+  dispatch:
+    queue:                        # ДОКУМЕНТЫ ИЗ ТАБЛИЦЫ — ждут и ретраятся
+      servers-per-cycle: 3
+      wait-escalation: [15s, 30s, 45s]
+      repeat-last-wait-forever: true   # после 45с ждать по 45с бесконечно
+    rest:                         # REST-КЛИЕНТЫ — получают ошибку, не ждут
+      servers-per-cycle: 3        # быстрый failover при сбое сервера
+      wait-escalation: []         # [] = без ожиданий -> сразу 503
+      deadline: 0s                # общий лимит времени на все попытки (0 = без лимита)
+
+  forward:                        # контракт API DV — СКОРРЕКТИРОВАТЬ под реальный
+    endpoint-path: /documents    #TODO для ПРОД /documents заменить на CDvService/<guid>/<метод>
+    method: POST
+    content-type: application/json
+    auth-header-name: X-DV-Token
+    auth-header-value: ${DV_TOKEN:}
+
+  result:
+    table: temp_DV_EDO_result
+    max-store-bytes: 10485760     # ответ > 10 МБ обрезается (стримится, не буферизуется)
