@@ -12,8 +12,19 @@ import java.util.Map;
  */
 public record DvResponse(String server, int status, Map<String, List<String>> headers, InputStream body)
         implements Closeable {
+
+    /**
+     * Закрытие «тихое» и безотказное: close() вызывают при сбросе ответа, когда
+     * результат операции уже определён, а первичная ошибка (если была) уже
+     * залогирована тем, кто её поймал. Сбой закрытия ненужного тела ничего
+     * не меняет — глотаем молча.
+     */
     @Override
     public void close() {
-        try { body.close(); } catch (IOException ignored) { }
+        try {
+            body.close();
+        } catch (IOException ignored) {
+            // намеренно пусто: контракт метода — см. javadoc
+        }
     }
 }

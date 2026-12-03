@@ -40,6 +40,10 @@ public class HealthMonitor {
     @Scheduled(fixedDelayString = "${app.dv.probe-interval:5s}")
     public void probeAll() {
         for (DvServer s : registry.all()) {
+            if (Thread.currentThread().isInterrupted()) {
+                log.info("Опрос DV прерван (shutdown?) — прекращаем цикл");
+                return;
+            }
             probeHealth(s);
             if (conf.getLoad().isEnabled()) {
                 probeLoad(s);
@@ -64,18 +68,28 @@ public class HealthMonitor {
 
             int code = resp.statusCode();
             if (code >= 200 && code < 300) {
+                boolean wasDown = !s.isHealthy();
                 s.updateLatency((System.nanoTime() - t0) / 1_000);   // мкс
                 s.markSuccess();
+                if (wasDown) {
+                    log.info("DV '{}': проба успешна — возвращаем в ротацию", s.getName());
+                }
             } else {
                 log.warn("DV '{}': проба -> HTTP {} (ожидался 2xx) — считаем сбоем",
                         s.getName(), code);
-                if (s.markFailure("probe: HTTP " + code)) {
+                if (s.markFailure()) {
                     log.warn("DV '{}': выведен из ротации", s.getName());
                 }
             }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            // прерывание — не вина DV: здоровье не трогаем; флаг увидит probeAll и остановит цикл
         } catch (Exception e) {
-            s.markFailure("probe: " + e.getMessage());
-            if (!s.isHealthy()) log.warn("Сервер {} недоступен: {}", s.getName(), e.getMessage());
+            if (s.markFailure()) {
+                log.warn("DV '{}': выведен из ротации: {}", s.getName(), e.getMessage());
+            } else {
+                log.debug("DV '{}': проба не удалась: {}", s.getName(), e.getMessage());
+            }
         }
     }
 
@@ -101,6 +115,8 @@ public class HealthMonitor {
                 return;
             }
             s.updateLoad(load.getMaxValue() > 0 ? field.asDouble() / load.getMaxValue() : 0);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } catch (Exception e) {
             log.debug("DV {}: load endpoint недоступен: {}", s.getName(), e.getMessage());
         }

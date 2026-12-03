@@ -2,7 +2,7 @@ package kvo.itsnn.dvbalancer.db;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DeadlockLoserDataAccessException;
+import org.springframework.dao.PessimisticLockingFailureException;
 
 import java.sql.SQLException;
 import java.util.concurrent.ThreadLocalRandom;
@@ -59,21 +59,28 @@ public final class DbRetry {
         }
     }
 
-    /** Ищет признак deadlock в цепочке причин (Spring переводит 1205 в DeadlockLoserDataAccessException). */
+    /**
+     * Ищет признак deadlock в цепочке причин. Spring 6.2+ переводит 1205 / ORA-00060 /
+     * SQLState 40001 в PessimisticLockingFailureException (DeadlockLoserDataAccessException
+     * депрекирован и больше не бросается); старые версии Spring тоже покрыты — их подкласс
+     * наследует этот тип. Проверка по кодам SQLException остаётся страховкой.
+     */
     public static boolean isDeadlock(Throwable t) {
         while (t != null) {
-            if (t instanceof DeadlockLoserDataAccessException) {
+            if (t instanceof PessimisticLockingFailureException) {
                 return true;
             }
-            if (t instanceof SQLException sql) {
-                if (sql.getErrorCode() == 1205          // MSSQL: deadlock victim
-                        || sql.getErrorCode() == 60    // Oracle: ORA-00060
-                        || "40001".equals(sql.getSQLState())) {
-                    return true;
-                }
+            if (t instanceof SQLException sql && isDeadlockCode(sql)) {
+                return true;
             }
             t = t.getCause();
         }
         return false;
+    }
+
+    private static boolean isDeadlockCode(SQLException sql) {
+        return sql.getErrorCode() == 1205           // MSSQL: deadlock victim
+                || sql.getErrorCode() == 60         // Oracle: ORA-00060
+                || "40001".equals(sql.getSQLState());
     }
 }

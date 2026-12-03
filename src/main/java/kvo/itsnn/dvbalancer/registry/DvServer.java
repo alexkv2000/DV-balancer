@@ -60,9 +60,9 @@ public final class DvServer {
         latencyEma.updateAndGet(v -> (long) (v + 0.2 * (micros - v)));
     }
 
-    /** normalized = value/max-value из load endpoint, ожидается 0..1. */
+    /** normalized = value/max-value из load endpoint, ожидается 0..1 (клэмпим от сюрпризов). */
     public void updateLoad(double normalized) {
-        long v = Math.round(Math.min(1.0, Math.max(0.0, normalized)) * 1000);
+        long v = Math.round(Math.clamp(normalized, 0.0, 1.0) * 1000);
         loadX1000.set(v);
     }
 
@@ -71,8 +71,8 @@ public final class DvServer {
         healthy = true;
     }
 
-    /** @return true, если сервер только что стал «недоступен». */
-    public boolean markFailure(String error) {
+    /** @return true, если сервер только только стал «недоступен». */
+    public boolean markFailure() {
         if (consecutiveFailures.incrementAndGet() >= conf.getHealthFailThreshold() && healthy) {
             healthy = false;
             return true;

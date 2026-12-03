@@ -7,6 +7,7 @@ import kvo.itsnn.dvbalancer.http.DvHttpClient;
 import kvo.itsnn.dvbalancer.http.DvResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import kvo.itsnn.dvbalancer.registry.DvServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -49,44 +50,13 @@ public class ProxyController {
             method = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT,
                     RequestMethod.DELETE, RequestMethod.PATCH})
     public void proxy(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-
         String path = extractPath(req);
         Map<String, String> headers = copyRequestHeaders(req);
         CountingInputStream body = hasBody(req) ? new CountingInputStream(req.getInputStream()) : null;
-
         try {
-            DvResponse dvResp = dispatcher.dispatch(server -> {
-                try {
-                    return http.send(server, req.getMethod(), path, headers, body);
-                } catch (DvStatusException e) {
-                    if (body != null && body.count() > 0) {
-                        // ответ получен => тело запроса улетело целиком, повтор невозможен:
-                        // отдаём ответ сервера как есть (клиент увидит реальный 404, не 502)
-                        return e.getResponse();
-                    }
-                    throw e;              // GET/HEAD — Dispatcher повторит на другом сервере
-                } catch (DvTransportException e) {
-                    if (body != null && body.count() > 0) {
-                        throw new NonRetryableException("Тело запроса уже отправлено, повтор невозможен", e);
-                    }
-                    throw e;
-                }
-            }, restRules);
-
-            resp.setStatus(dvResp.status());
-            dvResp.headers().forEach((name, values) -> {
-                if (!HOP_BY_HOP.contains(name.toLowerCase())) {
-                    resp.setHeader(name, String.join(", ", values));
-                }
-            });
-            // реальный сервер DV (x-dv-server от DV, если прислал) либо имя из конфигурации
-            resp.setHeader("X-DV-Server", dvResp.server());
-            try (InputStream in = dvResp.body()) {
-                in.transferTo(resp.getOutputStream());          // стриминг ответа
-            } catch (IOException e) {
-                if (!resp.isCommitted()) resp.sendError(502, "Обрыв ответа DV");
-                else log.error("Обрыв передачи ответа клиенту: {}", e.getMessage());
-            }
+            DvResponse dvResp = dispatcher.dispatch(
+                    server -> sendToServer(server, req.getMethod(), path, headers, body), restRules);
+            writeResponse(resp, dvResp);
         } catch (NonRetryableException e) {
             resp.sendError(502, e.getMessage());
         } catch (DispatchException e) {
@@ -95,6 +65,64 @@ public class ProxyController {
         } finally {
             if (body != null) body.close();
         }
+    }
+
+    /**
+     * Одна попытка отправки на конкретный сервер + решение, возможен ли повтор.
+     * Повтор возможен, только если тело запроса ещё не начинало отправляться;
+     * иначе отдаём то, что успели получить, либо фиксируем 502.
+     */
+    private DvResponse sendToServer(DvServer server, String method, String path,
+                                    Map<String, String> headers, CountingInputStream body) {
+        try {
+            return http.send(server, method, path, headers, body);
+        } catch (DvStatusException e) {
+            if (bodyAlreadySent(body)) {
+                // ответ получен => тело запроса улетело целиком, повтор невозможен:
+                // отдаём ответ сервера как есть (клиент увидит реальный 404, не 502)
+                return e.getResponse();
+            }
+            throw e;              // GET/HEAD — Dispatcher повторит на другом сервере
+        } catch (DvTransportException e) {
+            if (bodyAlreadySent(body)) {
+                throw new NonRetryableException("Тело запроса уже отправлено, повтор невозможен", e);
+            }
+            throw e;
+        }
+    }
+
+    /** Статус, заголовки и тело ответа DV — клиенту (тело стримится). */
+    private void writeResponse(HttpServletResponse resp, DvResponse dvResp) throws IOException {
+        resp.setStatus(dvResp.status());
+        copyHeadersToClient(resp, dvResp);
+        // реальный сервер DV (x-dv-server от DV, если прислал) либо имя из конфигурации
+        resp.setHeader("X-DV-Server", dvResp.server());
+        try (InputStream in = dvResp.body()) {
+            in.transferTo(resp.getOutputStream());          // стриминг ответа
+        } catch (IOException e) {
+            onStreamingFailure(resp, e);
+        }
+    }
+
+    private void copyHeadersToClient(HttpServletResponse resp, DvResponse dvResp) {
+        dvResp.headers().forEach((name, values) -> {
+            if (!HOP_BY_HOP.contains(name.toLowerCase())) {
+                resp.setHeader(name, String.join(", ", values));
+            }
+        });
+    }
+
+    private void onStreamingFailure(HttpServletResponse resp, IOException e) throws IOException {
+        if (!resp.isCommitted()) {
+            resp.sendError(502, "Обрыв ответа DV");
+        } else {
+            log.error("Обрыв передачи ответа клиенту: {}", e.getMessage());
+        }
+    }
+
+    /** Тело запроса уже (хотя бы частично) улетело — безопасного повтора нет. */
+    private static boolean bodyAlreadySent(CountingInputStream body) {
+        return body != null && body.count() > 0;
     }
 
     private String extractPath(HttpServletRequest req) {

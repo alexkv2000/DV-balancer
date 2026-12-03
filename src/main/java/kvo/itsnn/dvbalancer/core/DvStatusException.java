@@ -9,7 +9,14 @@ import kvo.itsnn.dvbalancer.http.DvResponse;
  * тот, кто забрал ответ.
  */
 public class DvStatusException extends DvTransportException {
-    private final DvResponse response;
+    private static final long serialVersionUID = 1L;
+
+    /**
+     * DvResponse держит открытый стрим тела — физически непереносим через
+     * сериализацию. Исключения в этом проекте сериализуются только если бы
+     * ушли за пределы JVM (RMI/JMS/кластер сессий) — этого нет, поле transient.
+     */
+    private final transient DvResponse response;
 
     public DvStatusException(String message, DvResponse response) {
         super(message, null);

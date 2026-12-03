@@ -28,9 +28,13 @@ public class Dispatcher {
         this.meters = meters;
     }
 
+    /**
+     * Одна попытка операции на одном сервере. Транспортные ошибки и не-2xx ответы
+     * НЕ бросаются наружу — Dispatcher сам решает, повторять ли и на ком.
+     */
     @FunctionalInterface
     public interface DvOperation<T> {
-        T invoke(DvServer server) throws Exception;
+        T invoke(DvServer server);
     }
 
     /**
@@ -49,104 +53,159 @@ public class Dispatcher {
      * серверах цикла, успеха не случится — штрафов не будет.
      */
     public <T> T dispatch(DvOperation<T> op, AppProperties.DispatchRules rules) {
-        List<Duration> waits = rules.getWaitEscalation();
-        long deadlineMs = rules.getDeadline().toMillis();
-        long startedAt = System.currentTimeMillis();
-
-        int waitsDone = 0;
-        DvTransportException lastError = null;
-        DvResponse lastBad = null;                             // последний не-2xx ответ
-        Set<DvServer> notServedBy = new LinkedHashSet<>();     // ответили 404 на ЭТОТ запрос
-
+        DispatchState st = new DispatchState(rules);
         while (true) {
-            Set<String> tried = new HashSet<>();
-
-            for (int i = 0; i < rules.getServersPerCycle(); i++) {
-                if (deadlineMs > 0 && System.currentTimeMillis() - startedAt >= deadlineMs) {
-                    closeQuietly(lastBad);
-                    throw new DispatchException("Превышен общий лимит времени "
-                            + rules.getDeadline() + " на попытки отправки", lastError);
-                }
-                DvServer server = registry.leastLoadedExcluding(tried);
-                if (server == null) break;              // всё занято или недоступно
-                tried.add(server.getName());
-                server.begin();
-                try {
-                    T result = op.invoke(server);
-                    // Успех: перекрёстная проверка — тем, кто до этого ответил 404
-                    // на этот же запрос, начисляем сбой health.
-                    for (DvServer suspect : notServedBy) {
-                        if (suspect != server && suspect.markFailure(
-                                "HTTP 404 при 2xx от '" + server.getName() + "' по тому же запросу")) {
-                            log.warn("DV '{}': выведен из ротации (404, которого нет у других)",
-                                    suspect.getName());
-                        }
-                    }
-                    return result;
-                } catch (DvStatusException e) {                // сервер ОТВЕТИЛ не-2xx
-                    closeQuietly(lastBad);
-                    lastBad = e.getResponse();
-                    lastError = e;
-                    if (e.getStatus() >= 500) {                // 4xx может быть виной клиента
-                        if (server.markFailure("HTTP " + e.getStatus())) {
-                            log.warn("DV '{}': выведен из ротации", server.getName());
-                        }
-                    } else if (e.getStatus() == 404) {
-                        notServedBy.add(server);               // проверим на успехе другого
-                    }
-                    meters.counter("dv.server.retries", "server", server.getName()).increment();
-                    log.warn("DV '{}': HTTP {} — пробуем другой сервер", server.getName(), e.getStatus());
-                } catch (DvTransportException e) {             // повтор на другом сервере
-                    lastError = e;
-                    if (server.markFailure(e.getMessage())) {
-                        log.warn("DV '{}': выведен из ротации", server.getName());
-                    }
-                    meters.counter("dv.server.retries", "server", server.getName()).increment();
-                    log.warn("DV '{}': {} — пробуем другой сервер", server.getName(), e.getMessage());
-                } catch (NonRetryableException e) {
-                    closeQuietly(lastBad);
-                    throw e;
-                } catch (Exception e) {                        // бизнес-ошибка — не ретраим
-                    closeQuietly(lastBad);
-                    throw new DispatchException("Ошибка на сервере " + server.getName(), e);
-                } finally {
-                    server.end();
-                }
+            CycleResult<T> result = runCycle(op, rules, st);
+            if (result.answered()) {
+                return result.value();
             }
-            // Хоть один сервер ОТВЕТИЛ (пусть не 2xx) — ждать бессмысленно, путь не
-            // обслуживается нигде: возвращаем последний ответ. Клиент увидит реальный
-            // 404/500 от DV, документ запишется в ERROR — видно оператору, а не висит в IN_PROGRESS.
-            if (lastBad != null) {
-                @SuppressWarnings("unchecked")
-                T answer = (T) lastBad;
-                return answer;
-            }
-            if (waits.isEmpty()) {
-                throw new DispatchException("Нет доступных серверов DocsVision"
-                        + (lastError == null ? "" : "; последняя ошибка: " + lastError.getMessage()),
-                        lastError);
-            }
-            if (!rules.isRepeatLastWaitForever() && waitsDone >= waits.size()) {
-                throw new DispatchException("Серверы DocsVision заняты или недоступны, "
-                        + "исчерпаны попытки (ожидания " + waits + ")"
-                        + (lastError == null ? "" : "; последняя ошибка: " + lastError.getMessage()),
-                        lastError);
-            }
-
-            long ms = waits.get(Math.min(waitsDone, waits.size() - 1)).toMillis();
-            log.warn("Все серверы DV заняты/недоступны — пауза {} мс (ожидание №{})", ms, waitsDone + 1);
-            try {
-                Thread.sleep(ms);   // виртуальный поток — ничего не блокируем
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                closeQuietly(lastBad);
-                throw new DispatchException("Ожидание прервано", e);
-            }
-            waitsDone++;
+            awaitNextCycle(rules, st);        // пауза 15/30/45с либо DispatchException
         }
+    }
+
+    /** Цикл из serversPerCycle попыток: успех или последний не-2xx — ответ; все заняты — «нет ответа». */
+    private <T> CycleResult<T> runCycle(DvOperation<T> op, AppProperties.DispatchRules rules, DispatchState st) {
+        Set<String> tried = new HashSet<>();
+        for (int i = 0; i < rules.getServersPerCycle(); i++) {
+            throwOnDeadline(rules, st);
+            DvServer server = registry.leastLoadedExcluding(tried);
+            if (server == null) break;              // всё занято или недоступно
+            tried.add(server.getName());
+            server.begin();
+            try {
+                return attemptOnServer(op, server, st);
+            } finally {
+                server.end();
+            }
+        }
+        return answerIfAny(st);
+    }
+
+    /** Одна попытка на сервере: все решения о повторе, ротации и возврате ответа — здесь. */
+    private <T> CycleResult<T> attemptOnServer(DvOperation<T> op, DvServer server, DispatchState st) {
+        try {
+            T result = op.invoke(server);
+            crossCheck404(server, st);              // успех: накажем 404-авших на этом же запросе
+            return CycleResult.answer(result);
+        } catch (DvStatusException e) {             // сервер ОТВЕТИЛ не-2xx
+            closeQuietly(st.lastBad);
+            st.lastBad = e.getResponse();
+            st.lastError = e;
+            if (e.getStatus() >= 500) {             // 4xx может быть виной клиента
+                markRotatedOut(server, "HTTP " + e.getStatus());
+            } else if (e.getStatus() == 404) {
+                st.notServedBy.add(server);         // проверим на успехе другого
+            }
+            recordRetry(server, "HTTP " + e.getStatus());
+            return CycleResult.noAnswer();
+        } catch (DvTransportException e) {          // повтор на другом сервере
+            st.lastError = e;
+            markRotatedOut(server, e.getMessage());
+            recordRetry(server, e.getMessage());
+            return CycleResult.noAnswer();
+        } catch (NonRetryableException e) {        // повтор невозможен (тело запроса улетело)
+            closeQuietly(st.lastBad);
+            throw e;
+        } catch (Exception e) {                    // бизнес-ошибка — не ретраим
+            closeQuietly(st.lastBad);
+            throw new DispatchException("Ошибка на сервере " + server.getName(), e);
+        }
+    }
+
+    /** Пауза между циклами по схеме 15с->30с->45с(∞); DispatchException — если ждать нельзя или нечем. */
+    private void awaitNextCycle(AppProperties.DispatchRules rules, DispatchState st) {
+        if (st.waits.isEmpty()) {
+            throw new DispatchException("Нет доступных серверов DocsVision" + lastErrorSuffix(st), st.lastError);
+        }
+        if (!rules.isRepeatLastWaitForever() && st.waitsDone >= st.waits.size()) {
+            throw new DispatchException("Серверы DocsVision заняты или недоступны, "
+                    + "исчерпаны попытки (ожидания " + st.waits + ")" + lastErrorSuffix(st), st.lastError);
+        }
+        long ms = st.waits.get(Math.min(st.waitsDone, st.waits.size() - 1)).toMillis();
+        log.warn("Все серверы DV заняты/недоступны — пауза {} мс (ожидание №{})", ms, st.waitsDone + 1);
+        try {
+            Thread.sleep(ms);   // виртуальный поток — ничего не блокируем
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            closeQuietly(st.lastBad);
+            throw new DispatchException("Ожидание прервано", e);
+        }
+        st.waitsDone++;
+    }
+
+    private void throwOnDeadline(AppProperties.DispatchRules rules, DispatchState st) {
+        if (st.deadlineMs > 0 && System.currentTimeMillis() - st.startedAt >= st.deadlineMs) {
+            closeQuietly(st.lastBad);
+            throw new DispatchException("Превышен общий лимит времени "
+                    + rules.getDeadline() + " на попытки отправки", st.lastError);
+        }
+    }
+
+    /** Успех: перекрёстная проверка — тем, кто до этого ответил 404 на этот же запрос, +1 к сбоям health. */
+    private void crossCheck404(DvServer server, DispatchState st) {
+        for (DvServer suspect : st.notServedBy) {
+            if (suspect != server && suspect.markFailure(
+                    "HTTP 404 при 2xx от '" + server.getName() + "' по тому же запросу")) {
+                log.warn("DV '{}': выведен из ротации (404, которого нет у других)", suspect.getName());
+            }
+        }
+    }
+
+    private void markRotatedOut(DvServer server, String reason) {
+        if (server.markFailure(reason)) {
+            log.warn("DV '{}': выведен из ротации", server.getName());
+        }
+    }
+
+    private void recordRetry(DvServer server, String reason) {
+        meters.counter("dv.server.retries", "server", server.getName()).increment();
+        log.warn("DV '{}': {} — пробуем другой сервер", server.getName(), reason);
+    }
+
+    private static String lastErrorSuffix(DispatchState st) {
+        return st.lastError == null ? "" : "; последняя ошибка: " + st.lastError.getMessage();
+    }
+
+    /**
+     * Хоть один сервер ОТВЕТИЛ (пусть не 2xx) — ждать бессмысленно, путь не
+     * обслуживается нигде: возвращаем последний ответ. Клиент увидит реальный
+     * 404/500 от DV, документ запишется в ERROR — видно оператору, а не висит в IN_PROGRESS.
+     */
+    @SuppressWarnings("unchecked")
+    private <T> CycleResult<T> answerIfAny(DispatchState st) {
+        return st.lastBad == null
+                ? CycleResult.noAnswer()
+                : CycleResult.answer((T) st.lastBad);
     }
 
     private static void closeQuietly(DvResponse r) {
         if (r != null) r.close();
+    }
+
+    /** Изменяемое состояние ОДНОЙ отправки: накапливается между циклами. */
+    private static final class DispatchState {
+        final List<Duration> waits;                    // прочитаны один раз при старте
+        final long deadlineMs;                         // 0 = без лимита
+        final long startedAt = System.currentTimeMillis();
+        final Set<DvServer> notServedBy = new LinkedHashSet<>();   // ответили 404 на ЭТОТ запрос
+        int waitsDone = 0;
+        DvTransportException lastError = null;
+        DvResponse lastBad = null;                     // последний не-2xx ответ
+
+        DispatchState(AppProperties.DispatchRules rules) {
+            this.waits = rules.getWaitEscalation();
+            this.deadlineMs = rules.getDeadline().toMillis();
+        }
+    }
+
+    /**
+     * Ответ цикла: отличает «ответа нет — все заняты» от законного null-результата
+     * операции. Поэтому флаг, а не Optional: Optional.empty() слил бы эти два случая.
+     */
+    private record CycleResult<T>(boolean answered, T value) {
+
+        static <T> CycleResult<T> answer(T value) { return new CycleResult<>(true, value); }
+
+        static <T> CycleResult<T> noAnswer() { return new CycleResult<>(false, null); }
     }
 }
