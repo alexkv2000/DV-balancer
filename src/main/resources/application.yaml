@@ -19,6 +19,11 @@ spring:
 
 server:
   port: 1080
+  ssl:
+    enabled: true
+    key-store: classpath:dvbalancer-keystore.p12
+    key-store-password: ${SERVER_KEYSTORE_PASSWORD:changeit}
+    key-store-type: PKCS12
   tomcat:
     max-connections: 8192
 

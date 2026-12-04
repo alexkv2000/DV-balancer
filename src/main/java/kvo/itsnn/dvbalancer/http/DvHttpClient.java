@@ -21,18 +21,15 @@ public class DvHttpClient {
     private final AppProperties.Dv conf;
     private final MeterRegistry meters;
 
-    public DvHttpClient(AppProperties props, MeterRegistry meters) {
+    public DvHttpClient(AppProperties props, HttpClient dvHttpClient, MeterRegistry meters) {
         this.conf = props.getDv();
         this.meters = meters;
-        this.client = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(conf.getConnectTimeout())
-                .build();
+        this.client = dvHttpClient;      // TLS/версия/connect-timeout — DvHttpConfig
     }
 
     /**
      * Отправка запроса на сервер DV. Тело стримится (не буферизуется).
-     * Таймаут действует до заголовков ответа. 5xx = перегружен -> пробуем другой сервер.
+     * Тайм-аут действует до заголовков ответа. 5xx = перегружен -> пробуем другой сервер.
      * Если DV прислал x-dv-server — это имя попадает в DvResponse (клиент увидит
      * реальный сервер), иначе используется имя из конфигурации.
      */

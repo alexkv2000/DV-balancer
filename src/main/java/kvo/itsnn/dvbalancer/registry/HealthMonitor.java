@@ -29,12 +29,10 @@ public class HealthMonitor {
     private final HttpClient client;
     private final AppProperties.Dv conf;
 
-    public HealthMonitor(ServerRegistry registry, AppProperties props) {
+    public HealthMonitor(ServerRegistry registry, AppProperties props, HttpClient dvHttpClient) {
         this.registry = registry;
         this.conf = props.getDv();
-        this.client = HttpClient.newBuilder()
-                .connectTimeout(conf.getConnectTimeout())
-                .build();
+        this.client = dvHttpClient;
     }
 
     @Scheduled(fixedDelayString = "${app.dv.probe-interval:5s}")

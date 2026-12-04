@@ -49,6 +49,15 @@ public class AppProperties {
         private int healthFailThreshold = 3;
         private int maxConcurrentPerServer = 50;
         private final Load load = new Load();
+        private final Tls tls = new Tls();
+
+        /** TLS к DV. trust-store не задан — доверяем стандартному трастстору JVM. */
+        @Getter @Setter
+        public static class Tls {
+            private String trustStore;              // classpath:… или file:…
+            private String trustStorePassword;
+            private String trustStoreType = "PKCS12";
+        }
 
         @Getter @Setter
         public static class Server {
