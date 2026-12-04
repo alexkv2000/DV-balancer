@@ -72,11 +72,16 @@ public class Dispatcher {
             if (server == null) break;              // всё занято или недоступно
             tried.add(server.getName());
             server.begin();
+            CycleResult<T> result;
             try {
-                return attemptOnServer(op, server, st);
+                result = attemptOnServer(op, server, st);
             } finally {
                 server.end();
             }
+            if (result.answered()) {
+                return result;                       // ответ есть — цикл закончен
+            }
+            // сбой на этом сервере — к следующему в ТОМ ЖЕ цикле (failover)
         }
         return answerIfAny(st);
     }
