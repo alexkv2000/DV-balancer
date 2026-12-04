@@ -6,8 +6,10 @@ import org.springframework.core.io.ResourceLoader;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.http.HttpClient;
+import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 
 /**
@@ -23,7 +25,8 @@ public class DvHttpConfig {
      * а не первую пробу.
      */
     @Bean
-    public SSLContext dvSslContext(AppProperties props, ResourceLoader loader) throws Exception {
+    public SSLContext dvSslContext(AppProperties props, ResourceLoader loader)
+            throws GeneralSecurityException, IOException {
         AppProperties.Dv.Tls tls = props.getDv().getTls();
         if (tls.getTrustStore() == null || tls.getTrustStore().isBlank()) {
             return SSLContext.getDefault();
@@ -47,8 +50,8 @@ public class DvHttpConfig {
      * пробам и бизнесу разные протоколы. Подтвердит DV поддержку HTTP/2 —
      * менять здесь, в одном месте.
      */
-    @Bean(destroyMethod = "")     // не даём Spring угадать close()/shutdown() — живёт с приложением
-    public HttpClient dvSltHttpClient(AppProperties props, SSLContext dvSslContext) {
+    @Bean(destroyMethod = "")
+    public HttpClient dvSTLHttpClient(AppProperties props, SSLContext dvSslContext) {
         return HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(props.getDv().getConnectTimeout())
