@@ -55,10 +55,3 @@ app:
       servers-per-cycle: 3        # быстрый failover при сбое сервера
       wait-escalation: []         # [] = без ожиданий -> сразу 503
       deadline: 0s                # общий лимит времени на все попытки (0 = без лимита)
-
-  forward:                        # контракт API DV — СКОРРЕКТИРОВАТЬ под реальный
-    endpoint-path: /documents    #TODO для ПРОД /documents заменить на CDvService/<guid>/<метод>
-    method: POST
-    content-type: application/json
-    auth-header-name: X-DV-Token
-    auth-header-value: ${DV_TOKEN:}

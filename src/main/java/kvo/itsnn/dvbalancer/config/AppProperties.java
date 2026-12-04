@@ -15,7 +15,6 @@ public class AppProperties {
 
     private final Dv dv = new Dv();
     private final Dispatch dispatch = new Dispatch();
-    private final Forward forward = new Forward();
 
     @Getter @Setter
     public static class Dv {
@@ -68,15 +67,6 @@ public class AppProperties {
         private List<Duration> waitEscalation = new ArrayList<>();  // [] = без ожидания
         private boolean repeatLastWaitForever = false;              // последний интервал — бесконечно
         private Duration deadline = Duration.ZERO;                  // общий лимит попыток (0 = нет)
-    }
-
-    @Getter @Setter
-    public static class Forward {
-        private String endpointPath;
-        private String method;
-        private String contentType;
-        private String authHeaderName;
-        private String authHeaderValue = "";
     }
 
 }
