@@ -4,18 +4,6 @@ spring:
   threads:
     virtual:
       enabled: true               # Java 21: виртуальные потоки
-  datasource:
-    url: jdbc:sqlserver://${DB_SERVER}:1433;databaseName=GAZ;encrypt=true;trustServerCertificate=true
-    driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
-    username: ${DB_USER}
-    password: ${DB_PASSWORD}
-    # ===== Прод: Oracle =====
-    # url: jdbc:oracle:thin:@//dbhost:1521/ORCLPDB1
-    # driver-class-name: oracle.jdbc.OracleDriver
-    hikari:
-      maximum-pool-size: 20
-      minimum-idle: 2
-      connection-timeout: 5000
 
 server:
   port: 1080
@@ -34,16 +22,6 @@ management:
         include: health, prometheus
 
 app:
-  source:
-    enabled: false
-    dialect: mssql                # mssql | oracle; oracle => ID_SED RAW(16) <-> hex
-    table: temp_DV_EDO_test
-    batch-size: 100               # строк за выборку
-    poll-interval: PT2M           # период опроса
-    poll-initial-delay: 10s
-    worker-parallelism: 20        # параллельная обработка (порядок не важен)
-  db:
-    deadlock-retry-attempts: 5     # повторов транзакции при deadlock (MSSQL 1205 / Oracle ORA-00060)
   dv:
     servers:
       - { name: doc-app, base-url: "http://doc-app:4842" }
@@ -84,7 +62,3 @@ app:
     content-type: application/json
     auth-header-name: X-DV-Token
     auth-header-value: ${DV_TOKEN:}
-
-  result:
-    table: temp_DV_EDO_result
-    max-store-bytes: 10485760     # ответ > 10 МБ обрезается (стримится, не буферизуется)

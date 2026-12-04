@@ -13,30 +13,9 @@ import java.util.List;
 @ConfigurationProperties(prefix = "app")
 public class AppProperties {
 
-    private final Source source = new Source();
     private final Dv dv = new Dv();
     private final Dispatch dispatch = new Dispatch();
     private final Forward forward = new Forward();
-    private final Result result = new Result();
-    private final Db db = new Db();
-
-    public enum Dialect { ORACLE, MSSQL }
-    /**
-     * Повтор транзакции при взаимоблокировке (MSSQL 1205 / Oracle ORA-00060). */
-    @Getter @Setter
-    public static class Db {
-        private int deadlockRetryAttempts = 5;
-    }
-
-    @Getter @Setter
-    public static class Source {
-        private boolean enabled = true;
-        private Dialect dialect = Dialect.MSSQL;
-        private String table = "temp_DV_EDO_test";
-        private int batchSize = 100;
-        private Duration pollInitialDelay = Duration.ofSeconds(10);
-        private int workerParallelism = 20;
-    }
 
     @Getter @Setter
     public static class Dv {
@@ -100,9 +79,4 @@ public class AppProperties {
         private String authHeaderValue = "";
     }
 
-    @Getter @Setter
-    public static class Result {
-        private String table = "temp_DV_EDO_result";
-        private long maxStoreBytes = 10L * 1024 * 1024;
-    }
 }
