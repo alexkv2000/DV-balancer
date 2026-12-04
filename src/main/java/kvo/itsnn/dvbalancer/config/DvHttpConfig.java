@@ -51,7 +51,7 @@ public class DvHttpConfig {
      * менять здесь, в одном месте.
      */
     @Bean(destroyMethod = "")
-    public HttpClient dvSTLHttpClient(AppProperties props, SSLContext dvSslContext) {
+    public HttpClient dvSSLHttpClient(AppProperties props, SSLContext dvSslContext) {
         return HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(props.getDv().getConnectTimeout())
