@@ -68,5 +68,4 @@ public class AppProperties {
         private boolean repeatLastWaitForever = false;              // последний интервал — бесконечно
         private Duration deadline = Duration.ZERO;                  // общий лимит попыток (0 = нет)
     }
-
 }

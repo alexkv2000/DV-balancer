@@ -24,17 +24,20 @@ management:
 app:
   dv:
     servers:
-      - { name: doc-app, base-url: "http://doc-app:4842" }
-      - { name: doc-app2, base-url: "http://doc-app2:4842" }
-      - { name: doc-app3, base-url: "http://doc-app3:4842" }
-      - { name: doc-app4, base-url: "http://doc-app4:4842" }
-      - { name: doc-app5, base-url: "http://doc-app5:4842" }
-      - { name: doc-app6, base-url: "http://doc-app6:4842" }
-      - { name: doc-app7, base-url: "http://doc-app7:4842" }
-      - { name: doc-app8, base-url: "http://doc-app8:4842" }
+#      - { name: echo, base-url: "http://localhost:9999" }
+      - { name: doc-dev, base-url: "http://doc-dev:4842" }
+#      - { name: doc-app, base-url: "http://doc-app:4842" }
+#      - { name: doc-app2, base-url: "http://doc-app2:4842" }
+#      - { name: doc-app3, base-url: "http://doc-app3:4842" }
+#      - { name: doc-app4, base-url: "http://doc-app4:4842" }
+#      - { name: doc-app5, base-url: "http://doc-app5:4842" }
+#      - { name: doc-app6, base-url: "http://doc-app6:4842" }
+#      - { name: doc-app7, base-url: "http://doc-app7:4842" }
+#      - { name: doc-app8, base-url: "http://doc-app8:4842" }
     connect-timeout: 3s
     response-timeout: 60s         # до заголовков ответа (большая загрузка может идти дольше)
-    probe-path: /CDvService/86d8e4719c0cf1119f353a68ddb4ef9b/IsAlive
+    probe-path: /CDvService/efffcad635f2f1119225a0369f3f6f84/IsAlive # GET тест doc-dev
+#    probe-path: /CDvService/86d8e4719c0cf1119f353a68ddb4ef9b/IsAlive # GET DOC-APP{X}
     probe-interval: 5s
     probe-timeout: 2s
     health-fail-threshold: 3      # неудачных проб подряд -> сервер "недоступен"

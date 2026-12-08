@@ -52,6 +52,7 @@ public class ProxyController {
     public void proxy(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         String path = extractPath(req);
         Map<String, String> headers = copyRequestHeaders(req);
+        addClientIpHeaders(req, headers);   // X-Real-IP = клиент, X-Forwarded-For = балансер (конвенция DV)
         CountingInputStream body = hasBody(req) ? new CountingInputStream(req.getInputStream()) : null;
         try {
             DvResponse dvResp = dispatcher.dispatch(
@@ -65,6 +66,28 @@ public class ProxyController {
         } finally {
             if (body != null) body.close();
         }
+    }
+    /**
+     * IP-заголовки запроса К DV — конвенция команды DV:
+     *   X-Real-IP       — IP ОТПРАВИТЕЛЯ (клиента): адрес TCP-сокета, клиент
+     *                     подделать его не может (req.getRemoteAddr());
+     *   X-Forwarded-For — IP БАЛАНСЕРА, переславшего запрос: интерфейс,
+     *                     принявший соединение клиента (req.getLocalAddr()).
+     * ВНИМАНИЕ: это НЕ стандартный смысл X-Forwarded-For (стандарт — список
+     * «клиент, прокси1, …»). Команда DV читает заголовок иначе — не менять обратно.
+     * Присланные клиентом значения оба заголовка затираются: клиенты ходят
+     * к балансеру напрямую (TLS терминируем мы), входящая цепочка — спуфинг.
+     * Появится доверенный nginx перед балансером — включить
+     * server.forward-headers-strategy: native: Tomcat сам восстановит реальный
+     * адрес клиента в getRemoteAddr, этот код менять не придётся.
+     */
+    private void addClientIpHeaders(HttpServletRequest req, Map<String, String> headers) {
+        String clientIp = req.getRemoteAddr();     // кто прислал запрос
+        String balancerIp = req.getLocalAddr();    // интерфейс балансера, принявший соединение
+        headers.keySet().removeIf(h -> h.equalsIgnoreCase(DvHeaders.REAL_IP)
+                || h.equalsIgnoreCase(DvHeaders.FORWARDED_FOR));
+        headers.put(DvHeaders.REAL_IP, clientIp);
+        headers.put(DvHeaders.FORWARDED_FOR, balancerIp);
     }
 
     /**
