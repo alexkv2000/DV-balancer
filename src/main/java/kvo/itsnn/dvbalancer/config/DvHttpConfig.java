@@ -55,6 +55,7 @@ public class DvHttpConfig {
         return HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(props.getDv().getConnectTimeout())
+                .followRedirects(HttpClient.Redirect.NORMAL)
                 .sslContext(dvSslContext)
                 .build();
     }

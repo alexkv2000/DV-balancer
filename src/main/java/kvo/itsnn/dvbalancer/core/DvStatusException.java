@@ -1,6 +1,9 @@
 package kvo.itsnn.dvbalancer.core;
 
 import kvo.itsnn.dvbalancer.http.DvResponse;
+import lombok.Getter;
+
+import java.io.Serial;
 
 /**
  * Сервер DV ОТВЕТИЛ, но не 2xx (404 «путь не обслуживается», 500 и т.д.).
@@ -9,6 +12,7 @@ import kvo.itsnn.dvbalancer.http.DvResponse;
  * тот, кто забрал ответ.
  */
 public class DvStatusException extends DvTransportException {
+    @Serial
     private static final long serialVersionUID = 1L;
 
     /**
@@ -16,6 +20,7 @@ public class DvStatusException extends DvTransportException {
      * сериализацию. Исключения в этом проекте сериализуются только если бы
      * ушли за пределы JVM (RMI/JMS/кластер сессий) — этого нет, поле transient.
      */
+    @Getter
     private final transient DvResponse response;
 
     public DvStatusException(String message, DvResponse response) {
@@ -23,6 +28,6 @@ public class DvStatusException extends DvTransportException {
         this.response = response;
     }
 
-    public DvResponse getResponse() { return response; }
+    /** Вычисляемый: статус живёт в response, поля status нет — Lombok неприменим. */
     public int getStatus() { return response.status(); }
 }

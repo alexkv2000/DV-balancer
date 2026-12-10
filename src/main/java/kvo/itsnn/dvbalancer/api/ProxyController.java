@@ -35,6 +35,8 @@ public class ProxyController {
             "transfer-encoding", "keep-alive", "te", "trailer", "upgrade",
             "proxy-authorization", "proxy-connection",
             DvHeaders.SERVER);   // x-dv-server ставим сами — от DV и от клиента не копируем
+    /** Префикс прокси-эндпоинта: общий для маппинга, обрезки пути и перезаписи Location. */
+    static final String PROXY_PREFIX = "/proxy";
 
     private final Dispatcher dispatcher;
     private final DvHttpClient http;
@@ -46,7 +48,7 @@ public class ProxyController {
         this.restRules = props.getDispatch().getRest();
     }
 
-    @RequestMapping(value = "/proxy/**",
+    @RequestMapping(value = PROXY_PREFIX + "/**",
             method = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT,
                     RequestMethod.DELETE, RequestMethod.PATCH})
     public void proxy(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -129,9 +131,15 @@ public class ProxyController {
 
     private void copyHeadersToClient(HttpServletResponse resp, DvResponse dvResp) {
         dvResp.headers().forEach((name, values) -> {
-            if (!HOP_BY_HOP.contains(name.toLowerCase())) {
-                resp.setHeader(name, String.join(", ", values));
+            if (HOP_BY_HOP.contains(name.toLowerCase())) return;
+            String value = String.join(", ", values);
+            if ("location".equalsIgnoreCase(name)) {
+                String v = value.trim();
+                if (v.startsWith("/")) {
+                    value = PROXY_PREFIX + v;               // Location: /CDvService/... -> /proxy/CDvService/...
+                }
             }
+            resp.setHeader(name, value);                // ← отдаём именно value
         });
     }
 
@@ -150,8 +158,8 @@ public class ProxyController {
 
     private String extractPath(HttpServletRequest req) {
         String uri = req.getRequestURI();
-        int i = uri.indexOf("/proxy");
-        String path = i >= 0 ? uri.substring(i + "/proxy".length()) : uri;
+        int i = uri.indexOf(PROXY_PREFIX);
+        String path = i >= 0 ? uri.substring(i + PROXY_PREFIX.length()) : uri;
         if (path.isEmpty()) path = "/";
         if (req.getQueryString() != null) path = path + "?" + req.getQueryString();
         return path;

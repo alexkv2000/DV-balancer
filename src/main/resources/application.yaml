@@ -1,4 +1,7 @@
 spring:
+  main:
+    log-startup-info: false
+    banner-mode: off
   application:
     name: dv-balancer
   threads:
@@ -37,7 +40,7 @@ app:
     connect-timeout: 3s
     response-timeout: 60s         # до заголовков ответа (большая загрузка может идти дольше)
     probe-path: /CDvService/efffcad635f2f1119225a0369f3f6f84/IsAlive # GET тест doc-dev
-#    probe-path: /CDvService/86d8e4719c0cf1119f353a68ddb4ef9b/IsAlive # GET DOC-APP{X}
+#    probe-path: /CDvService/ca937714a5f3f1118fb93a68ddb4eb4f/IsAlive # GET DOC-APP{X}
     probe-interval: 5s
     probe-timeout: 2s
     health-fail-threshold: 3      # неудачных проб подряд -> сервер "недоступен"

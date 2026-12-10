@@ -3,7 +3,6 @@ package kvo.itsnn.dvbalancer.registry;
 import kvo.itsnn.dvbalancer.config.AppProperties;
 import org.springframework.stereotype.Component;
 
-import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -31,7 +30,7 @@ public class ServerRegistry {
      * Наименее загруженный из доступных, исключая уже опробованные.
      * «Почти одинаковые» (разница < TIE_THRESHOLD) раздаются по кругу — при равных
      * латентностях это даёт равномерное распределение вместо монополии.
-     * Загруженный (in-flight ≈ +1 с), оштрафованный таймаутом (+60 с) и нездоровый
+     * Загруженный (in-flight ≈ +1 с), оштрафованный тайм-аутом (+60 с) и нездоровый
      * в «одинаковые» не попадают — их по-прежнему обходит argmin.
      */
     public DvServer leastLoadedExcluding(Set<String> exclude) {
